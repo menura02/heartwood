@@ -1,11 +1,12 @@
 import { HeartwoodError } from './failures.ts';
-import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
+import { mkdir, open, realpath, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { matrixOrigin } from './policy.ts';
 import type { DeviceIdentity } from './policy.ts';
-import { acquireProfileLock, withProfileGate } from './profile-lock.ts';
+import { acquireProfileLock, statIfPresent, withProfileGate } from './profile-lock.ts';
+import { isRecord } from './matrix-response.ts';
 
 export const defaultProfileRoot = (): string => join(homedir(), '.heartwood');
 
@@ -15,9 +16,7 @@ export function validProfileName(name: string): boolean {
 }
 
 export async function existingProfileRoot(root: string): Promise<string | undefined> {
-  const info = await lstat(root).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-  });
+  const info = await statIfPresent(root);
   if (!info) return undefined;
   if (!info.isDirectory()) throw new HeartwoodError('profileUnsafePath');
   return realpath(root);
@@ -56,21 +55,17 @@ interface Data {
   sync?: { cursor: string; invites: Array<[string, string]> };
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function nonempty(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
 function validIdentity(value: unknown): value is DeviceIdentity {
-  return object(value) && typeof value.user === 'string' && matrixUser.test(value.user) &&
+  return isRecord(value) && typeof value.user === 'string' && matrixUser.test(value.user) &&
     nonempty(value.device) && nonempty(value.ed) && nonempty(value.curve);
 }
 
 function validSync(value: unknown): boolean {
-  return object(value) && nonempty(value.cursor) && Array.isArray(value.invites) &&
+  return isRecord(value) && nonempty(value.cursor) && Array.isArray(value.invites) &&
     value.invites.every((invite: unknown) => Array.isArray(invite) && invite.length === 2 &&
       typeof invite[0] === 'string' && matrixRoom.test(invite[0]) &&
       typeof invite[1] === 'string' && matrixUser.test(invite[1]));
@@ -83,7 +78,7 @@ function canonicalOrigin(value: unknown): boolean {
 
 function validProfileFields(value: Record<string, unknown>): value is Omit<Data, 'schemaVersion'> & Record<string, unknown> {
   return canonicalOrigin(value.origin) && typeof value.username === 'string' && profileUsername.test(value.username) &&
-    typeof value.device === 'string' && deviceUuid.test(value.device) && object(value.pins) &&
+    typeof value.device === 'string' && deviceUuid.test(value.device) && isRecord(value.pins) &&
     Object.entries(value.pins).every(([user, pin]) => validIdentity(pin) && pin.user === user) &&
     Array.isArray(value.blocked) && value.blocked.every((user: unknown) => typeof user === 'string' && matrixUser.test(user)) &&
     (!Object.hasOwn(value, 'identity') || (validIdentity(value.identity) && value.identity.device === value.device)) &&
@@ -91,7 +86,7 @@ function validProfileFields(value: Record<string, unknown>): value is Omit<Data,
 }
 
 function decodeProfile(value: unknown): {data: Data; legacy: boolean} {
-  if (!object(value)) throw new HeartwoodError('profileRecordInvalid');
+  if (!isRecord(value)) throw new HeartwoodError('profileRecordInvalid');
   const legacy = !Object.hasOwn(value, 'schemaVersion');
   if (!legacy && value.schemaVersion !== schemaVersion) {
     if (typeof value.schemaVersion === 'number' && Number.isSafeInteger(value.schemaVersion) &&
@@ -101,12 +96,6 @@ function decodeProfile(value: unknown): {data: Data; legacy: boolean} {
   if (!validProfileFields(value)) throw new HeartwoodError('profileRecordInvalid');
   // The unversioned 0.6 shape already contains all v1 fields apart from the version.
   return {data: {...value, schemaVersion}, legacy};
-}
-
-function statIfPresent(path: string) {
-  return lstat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-  });
 }
 
 export async function readProfileData(directory: string): Promise<{data: Data; legacy: boolean} | undefined> {

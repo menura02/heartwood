@@ -93,12 +93,16 @@ async function run(command: Command & Partial<Init>): Promise<unknown> {
     case 'logout': return client.http.request('POST', 'logout', {});
     case 'guide': return client.onboardingStep();
     case 'verify': return client.verify(peer, text);
-    case 'history': return client.history(room);
+    case 'history': return (await client.historyPage(room)).lines;
     case 'history-page': return client.historyPage(room, command.before);
     case 'block': return client.block(peer);
     case 'rooms': return client.rooms();
     case 'conversations': return client.conversations();
-    case 'status': return client.status(room);
+    case 'status': {
+      const entry = (await client.conversations()).rooms.find(item => item.room === room);
+      if (!entry) throw new Error('Room not in the conversation list');
+      return {peer: entry.peer, verified: entry.verified};
+    }
     case 'wire': {
       const query = new URLSearchParams({dir: 'b', limit: '50'});
       if (command.before !== undefined) query.set('from', command.before);

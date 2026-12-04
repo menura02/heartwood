@@ -50,6 +50,23 @@ export function assertTrusted(pin: DeviceIdentity | undefined, actual: DeviceIde
   if (deviceCode(pin) !== deviceCode(actual)) throw new HeartwoodError('trustedDeviceChanged');
 }
 
+export interface DecryptedSender {
+  sender?: {toString(): string} | null;
+  senderDevice?: {toString(): string} | null;
+  senderCurve25519Key?: string | null;
+  senderClaimedEd25519Key?: string | null;
+  forwardingCurve25519KeyChain: readonly string[];
+}
+
+// A decrypted message is readable only when its keys came directly from the pinned sender device.
+export function trustedSender(clear: DecryptedSender, expected: DeviceIdentity | undefined): boolean {
+  return !!expected && clear.sender?.toString() === expected.user &&
+    (!clear.senderDevice || clear.senderDevice.toString() === expected.device) &&
+    clear.senderCurve25519Key === expected.curve &&
+    clear.senderClaimedEd25519Key === expected.ed &&
+    clear.forwardingCurve25519KeyChain.length === 0;
+}
+
 export function assertRoomSettings(state: StateEvent[]): void {
   const content = (type: string) => state.find(event => event.type === type && event.state_key === '')?.content;
   if (content('com.heartwood.direct')?.version !== 1 ||

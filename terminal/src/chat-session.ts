@@ -1,3 +1,4 @@
+import { ChatFeed } from './chat-feed.ts';
 import type { ChatLine } from './chat-feed.ts';
 
 const messageLimit = 200;
@@ -5,24 +6,19 @@ const eventLimit = 2048;
 const pageSize = 10;
 
 export class ChatSession {
-  private readonly displayed = new Map<string, boolean>();
+  private readonly displayed = new ChatFeed(eventLimit);
   private readonly messages = new Map<string, ChatLine>();
   private matches?: string[];
   private page = 0;
 
   display(lines: ChatLine[]): ChatLine[] {
-    return lines.filter(line => {
-      const readable = line.body !== undefined;
-      const previous = this.displayed.get(line.id);
-      if (previous === true || previous === readable) return false;
-      this.displayed.set(line.id, readable);
-      if (this.displayed.size > eventLimit) this.displayed.delete(this.displayed.keys().next().value!);
-      if (line.body !== undefined && Buffer.byteLength(line.body) <= 4000) {
-        this.messages.set(line.id, line);
-        if (this.messages.size > messageLimit) this.messages.delete(this.messages.keys().next().value!);
-      }
-      return true;
-    });
+    const shown = this.displayed.update(lines);
+    for (const line of shown) {
+      if (line.body === undefined || Buffer.byteLength(line.body) > 4000) continue;
+      this.messages.set(line.id, line);
+      if (this.messages.size > messageLimit) this.messages.delete(this.messages.keys().next().value!);
+    }
+    return shown;
   }
 
   search(query: string, locale: 'en' | 'tr'): void {

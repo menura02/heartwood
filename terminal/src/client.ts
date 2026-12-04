@@ -15,7 +15,7 @@ import {
 import type { KeyQueryResponse } from './matrix-response.ts';
 import {
   assertRoom, assertRoomMembership, assertRoomSettings, assertTargets, assertTrusted,
-  deviceCode, localUser, megolm, minimumStorePassphraseLength, normalizeDeviceCode,
+  deviceCode, localUser, megolm, minimumStorePassphraseLength, normalizeDeviceCode, trustedSender,
 } from './policy.ts';
 import type { DeviceIdentity, StateEvent } from './policy.ts';
 import { Profile } from './profile.ts';
@@ -53,7 +53,16 @@ export interface ChatStatus {
   reason?: unknown;
 }
 
-const sendPolicyFailures = new Set<FailureCode>([
+// The server sends each invite once, so an invite that is not stored is lost. A per-sender limit keeps one
+// flooding account from crowding out the real peer; the total limit keeps profile.json far below 1 MiB.
+export const maxInvitesPerSender = 4;
+export const maxStoredInvites = 1024;
+
+function roomHidden(error: unknown): boolean {
+  return error instanceof MatrixFailure && [403, 404].includes(error.status) && error.code !== 'M_UNKNOWN_TOKEN';
+}
+
+const sendPolicyFailures =new Set<FailureCode>([
   'roomIdRequired', 'invalidRoomSettings', 'invalidRoomMembership', 'invalidPeerId', 'peerBlocked',
   'chatPeerChanged', 'noVerifiableDevice', 'tooManyDevices', 'invalidDeviceKeys', 'deviceNotVerified',
   'trustedDeviceChanged', 'sendInProgress', 'pendingSendExists', 'pendingSendLimit',
@@ -130,7 +139,14 @@ export class Heartwood {
     const query = new URLSearchParams({ timeout: '0', set_presence: 'offline' });
     const previous = this.profile.data.sync;
     if (previous) query.set('since', previous.cursor);
-    const response = validated(await this.http.request('GET', 'sync?' + query), isSyncResponse, 'invalidSyncResponse');
+    const body = await this.http.request('GET', 'sync?' + query).catch((error: unknown) => {
+      // Only the first sync returns every pending invite at once, so it can outgrow the response limit.
+      if (!previous && error instanceof HeartwoodError && error.code === 'matrixResponseTooLarge') {
+        throw new HeartwoodError('firstSyncTooLarge');
+      }
+      throw error;
+    });
+    const response = validated(body, isSyncResponse, 'invalidSyncResponse');
     const users = (values: string[] = []) => values.map(value => new UserId(value));
     await this.machine.receiveSyncChanges(JSON.stringify(response.to_device?.events ?? []),
       new DeviceLists(users(response.device_lists?.changed), users(response.device_lists?.left)),
@@ -142,8 +158,11 @@ export class Heartwood {
     }
     for (const [room, invite] of Object.entries(response.rooms?.invite ?? {})) {
       const peer = this.pendingPeer(invite.invite_state.events);
-      if (peer) this.invites.set(room, peer);
-      else this.invites.delete(room);
+      if (!peer) this.invites.delete(room);
+      else if (this.invites.has(room) || (this.invites.size < maxStoredInvites &&
+          [...this.invites.values()].filter(sender => sender === peer).length < maxInvitesPerSender)) {
+        this.invites.set(room, peer);
+      }
     }
     for (const room of Object.keys(response.rooms?.leave ?? {})) this.invites.delete(room);
     for (const room of Object.keys(response.rooms?.join ?? {})) this.invites.delete(room);
@@ -268,11 +287,6 @@ export class Heartwood {
     return peer;
   }
 
-  async status(room: string): Promise<{peer: string; verified: boolean}> {
-    const peer = await this.roomPeer(room);
-    return {peer, verified: await this.verifiedPeer(peer)};
-  }
-
   async detailedStatus(room: string, expectedPeer?: string): Promise<ChatStatus> {
     const report: ChatStatus = {
       checkedAt: Date.now(), connection: 'failed', verification: 'unknown', encryption: 'unknown',
@@ -317,9 +331,7 @@ export class Heartwood {
     let unavailable = false;
     for (const room of await this.rooms()) {
       const state = await this.roomState(room).catch(error => {
-        if (error instanceof MatrixFailure && [403, 404].includes(error.status) && error.code !== 'M_UNKNOWN_TOKEN') {
-          return undefined;
-        }
+        if (roomHidden(error)) return undefined;
         throw error;
       });
       if (!state) { unavailable = true; continue; }
@@ -358,7 +370,11 @@ export class Heartwood {
         const peer = await this.roomPeer(room);
         const verified = await this.verifiedPeer(peer).catch(() => undefined);
         rooms.push({room, peer, verified});
-      } catch {
+      } catch (error) {
+        // Same rule as onboardingStep: a room that fails the policy or hides its state is unavailable.
+        // Network and session errors stop the list instead of being counted as rooms.
+        if (error instanceof MatrixTransportFailure ||
+            (!(error instanceof HeartwoodError) && !roomHidden(error))) throw error;
         unavailable++;
       }
     }
@@ -491,10 +507,6 @@ export class Heartwood {
     return validated(response, hasEventId, 'matrixInvalidResponse').event_id;
   }
 
-  async history(room: string): Promise<ChatLine[]> {
-    return (await this.historyPage(room)).lines;
-  }
-
   async historyPage(room: string, before?: string, expectedPeer?: string): Promise<HistoryPage> {
     await this.sync();
     const peer = await this.roomPeer(room, expectedPeer);
@@ -517,7 +529,7 @@ export class Heartwood {
     const {events} = await readHistoryPage(request, room, anchor);
     await this.roomPeer(room, peer);
     const decode = (event: HistoryEvent) => this.decode(room, peer, event);
-    const initial = await timeline.initial(events, decode);
+    const initial = await timeline.show(events, decode);
     await this.roomPeer(room, peer);
     let catchingUp = false;
     // The activity mark taken before the sync that bounded the last successful read. The first refresh
@@ -562,13 +574,8 @@ export class Heartwood {
     try {
       const clear = await this.machine.decryptRoomEvent(JSON.stringify(event), new RoomId(room));
       const value: unknown = JSON.parse(clear.event);
-      if (!expected || clear.sender?.toString() !== expected.user ||
-          (clear.senderDevice && clear.senderDevice.toString() !== expected.device) ||
-          clear.senderCurve25519Key !== expected.curve ||
-          clear.senderClaimedEd25519Key !== expected.ed ||
-          clear.forwardingCurve25519KeyChain.length ||
-          !isEvent(value) || value.type !== 'm.room.message' || value.content.msgtype !== 'm.text' ||
-          typeof value.content.body !== 'string') return line;
+      if (!trustedSender(clear, expected) || !isEvent(value) || value.type !== 'm.room.message' ||
+          value.content.msgtype !== 'm.text' || typeof value.content.body !== 'string') return line;
       return {...line, body: value.content.body};
     } catch {
       return line;

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RequestType } from '@matrix-org/matrix-sdk-crypto-nodejs';
-import { Heartwood } from '../src/client.ts';
-import { formatError } from '../src/failures.ts';
+import { Heartwood, maxInvitesPerSender, maxStoredInvites } from '../src/client.ts';
+import { formatError, HeartwoodError, MatrixFailure, MatrixTransportFailure } from '../src/failures.ts';
 import { MatrixHttp, login, register } from '../src/matrix.ts';
 import { isKeyClaim, isKeyQuery, isKeyUpload, isSyncResponse, isToken } from '../src/matrix-response.ts';
 import { megolm } from '../src/policy.ts';
+import { RoomActivity } from '../src/room-activity.ts';
 import { SendAttempts } from '../src/send-attempts.ts';
 import { SyncOwner } from '../src/sync-owner.ts';
+import { SessionUnread } from '../src/unread.ts';
 
 const origin = 'http://127.0.0.1:18008';
 const alice = '@alice:localhost';
@@ -214,4 +216,66 @@ test('keys are structurally validated before the SDK or the pin store sees them'
     });
     await assert.rejects(client.verify(bob, '1'.repeat(64)), {code: 'invalidDeviceKeys'});
   }
+});
+
+test('an invite flood neither stops the sync nor hides a later invite from the real peer', async () => {
+  const inviteState = (sender: string) => [
+    {type: 'com.heartwood.direct', state_key: '', content: {version: 1}},
+    {type: 'm.room.encryption', state_key: '', content: {algorithm: megolm}},
+    {type: 'm.room.join_rules', state_key: '', content: {join_rule: 'invite'}},
+    {type: 'm.room.history_visibility', state_key: '', content: {history_visibility: 'joined'}},
+    {type: 'm.room.create', state_key: '', content: {'m.federate': false}},
+    {type: 'm.room.member', state_key: bob, sender, content: {membership: 'invite'}},
+  ];
+  const invites = (count: number, sender: (index: number) => string, prefix: string) =>
+    Object.fromEntries(Array.from({length: count}, (_, index) =>
+      [`!${prefix}${index}:localhost`, {invite_state: {events: inviteState(sender(index))}}]));
+  const responses = [
+    invites(100, () => '@spam:localhost', 'flood'),
+    invites(1, () => alice, 'real'),
+    invites(1200, index => `@spam${Math.floor(index / 3)}:localhost`, 'many'),
+  ];
+  const saved: Array<Array<[string, string]>> = [];
+  const client: Heartwood = Object.assign(Object.create(Heartwood.prototype), {
+    identity: {user: bob}, firstSync: true, unread: new SessionUnread(), activity: new RoomActivity(),
+    invites: new Map(), syncOwner: new SyncOwner<string>(),
+    http: {withSignal: (_: AbortSignal, action: () => Promise<string>) => action(),
+      request: async () => ({next_batch: 'cursor', rooms: {invite: responses.shift()}})},
+    profile: {data: {blocked: []}, save: async (changes: {sync: {invites: Array<[string, string]>}}) => {
+      saved.push(changes.sync.invites);
+    }},
+    machine: {receiveSyncChanges: async () => {}, outgoingRequests: async () => []},
+  });
+  await client.sync();
+  assert.equal(saved[0].length, maxInvitesPerSender);
+  await client.sync();
+  assert.ok(saved[1].some(([room, peer]) => room === '!real0:localhost' && peer === alice),
+    'an invite after a single-account flood is stored');
+  await client.sync();
+  assert.equal(saved[2].length, maxStoredInvites);
+  assert.ok(Buffer.byteLength(JSON.stringify(saved[2])) < 256 * 1024, 'stored invites stay far below 1 MiB');
+});
+
+test('conversations count policy failures as unavailable but report network and session errors', async () => {
+  const listWith = (failure: unknown) => (Object.assign(Object.create(Heartwood.prototype), {
+    rooms: async () => ['!policy:localhost', '!hidden:localhost', '!other:localhost'],
+    roomPeer: async (id: string) => {
+      if (id === '!policy:localhost') throw new HeartwoodError('invalidRoomSettings');
+      if (id === '!hidden:localhost') throw new MatrixFailure(403, 'M_FORBIDDEN');
+      throw failure;
+    },
+  }) as Heartwood).conversations();
+  assert.deepEqual(await listWith(new HeartwoodError('invalidRoomMembership')), {rooms: [], unavailable: 3});
+  await assert.rejects(listWith(new MatrixTransportFailure()), MatrixTransportFailure);
+  await assert.rejects(listWith(new MatrixFailure(401, 'M_UNKNOWN_TOKEN')), {status: 401});
+});
+
+test('an oversized first sync explains the cause while a later oversized sync keeps the generic error', async () => {
+  const syncWith = (sync: object | undefined) => (Object.assign(Object.create(Heartwood.prototype), {
+    syncOwner: new SyncOwner<string>(), profile: {data: {sync}},
+    http: {withSignal: (_: AbortSignal, action: () => Promise<string>) => action(),
+      request: async () => { throw new HeartwoodError('matrixResponseTooLarge'); }},
+  }) as Heartwood).sync();
+  await assert.rejects(syncWith(undefined), {code: 'firstSyncTooLarge'});
+  await assert.rejects(syncWith({cursor: 'cursor', invites: []}), {code: 'matrixResponseTooLarge'});
 });

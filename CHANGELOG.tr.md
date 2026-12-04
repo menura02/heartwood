@@ -4,6 +4,11 @@
 
 ## Yayımlanmamış
 
+- Profilde gönderen başına en fazla 4, toplamda en fazla 1.024 bekleyen davet saklanır. Davet seli artık her eşzamanlamayı durduramaz veya başka bir gönderenden gelen sonraki daveti gizleyemez.
+- Yeni bir profilin boyut sınırını aşan ilk eşzamanlaması açıklanır. Bunun nedeni genellikle çok sayıda bekleyen davettir.
+- Kullanılmayan laboratuvar kayıt belirteci betiği kaldırıldı.
+- `/conversations` ağ ve oturum hatalarını, etkilenen odaları kullanılamaz saymak yerine bildirir.
+- Düzeltmeleri ve sıralarını içeren bir kod denetimi raporu eklendi.
 - Yerel depo parolası ve yeni profilde onayı, kayıt veya girişten önce sorulur. Kısa veya eşleşmeyen parola en fazla üç kez yeniden sorulur ve artık yerel profili olmayan kayıtlı bir hesap bırakmaz.
 - Boşta bekleyen canlı sohbette oda durumu ve geçmiş istekleri atlanır. Oda etkinliği yoksa yenileme yalnızca eşzamanlama isteği gönderir.
 - Yerel engelleme kaydedildiği halde sunucu güncellemesi veya ortak odalardan çıkış başarısız olursa engellemenin nasıl tamamlanacağı açıklanır.
