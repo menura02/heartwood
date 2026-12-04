@@ -12,7 +12,7 @@ export type HistoryRequest = (path: string) => Promise<unknown>;
 
 export function isHistoryCursor(value: unknown): value is string {
   // Bound the URL and retained bytes while keeping a valid token opaque.
-  return isToken(value) && value.isWellFormed() && Buffer.byteLength(value, 'utf8') <= 1024;
+  return isToken(value) && Buffer.byteLength(value, 'utf8') <= 1024;
 }
 
 function isHistoryEvent(value: unknown): value is HistoryEvent {

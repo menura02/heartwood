@@ -17,10 +17,6 @@ export class LiveTimeline {
     this.recentCursors.add(cursor);
   }
 
-  async initial(events: HistoryEvent[], decode: Decode): Promise<ChatLine[]> {
-    return this.show(events, decode);
-  }
-
   async poll(read: (cursor: string) => Promise<RawHistoryPage>, decode: Decode): Promise<ChatLine[]> {
     if (this.reading) throw new HeartwoodError('liveReadPending');
     this.reading = true;
@@ -39,7 +35,7 @@ export class LiveTimeline {
     }
   }
 
-  private async show(events: HistoryEvent[], decode: Decode): Promise<ChatLine[]> {
+  async show(events: HistoryEvent[], decode: Decode): Promise<ChatLine[]> {
     const lines: ChatLine[] = [];
     for (const event of events) {
       const line = await decode(event);

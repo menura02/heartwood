@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Keep at most 4 pending invitations per sender and 1,024 in total in the profile, so a flood of invitations can no longer stop every sync or hide a later invitation from another sender.
+- Explain an oversized first sync for a new profile, which usually means many pending invitations.
+- Remove the unused lab registration token script.
+- Report network and session errors from `/conversations` instead of counting the affected rooms as unavailable.
+- Add a code audit report with the fixes and their order.
 - Ask for the local store passphrase, and its confirmation for a new profile, before registering or signing in. A short or mismatched passphrase is asked again up to three times and no longer leaves a registered account without a local profile.
 - Skip room state and history requests in an idle live chat, so a refresh without room activity sends only the sync request.
 - Explain how to finish a block when the local block was saved but the server update or leaving shared rooms failed.

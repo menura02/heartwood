@@ -32,7 +32,6 @@ PACKAGE_FILES = (
     "terminal/lab/homeserver.yaml",
     "terminal/lab/log.yaml",
     "terminal/lab/messages.ts",
-    "terminal/lab/registration-token.ts",
     "terminal/lab/run.ts",
     "terminal/lab/supervise.py",
     "terminal/lab/synapse-requirements.txt",

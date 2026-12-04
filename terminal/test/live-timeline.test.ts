@@ -9,7 +9,7 @@ const decode = async (event: HistoryEvent) => ({id: event.event_id!, sender: '@p
 
 test('live catch-up advances across 120 events, overlap and an empty page', async () => {
   const timeline = new LiveTimeline('anchor');
-  await timeline.initial([event(0)], decode);
+  await timeline.show([event(0)], decode);
   const pages = [
     {events: [], next: 'empty'},
     {events: Array.from({length: 50}, (_, i) => event(i)), next: 'p1'},
@@ -31,7 +31,7 @@ test('live catch-up advances across 120 events, overlap and an empty page', asyn
 
 test('failed and repeated cursors preserve position and unresolved events can recover', async () => {
   const timeline = new LiveTimeline('a');
-  await timeline.initial([event(1)], async () => ({id: '$1', sender: '@peer:localhost'}));
+  await timeline.show([event(1)], async () => ({id: '$1', sender: '@peer:localhost'}));
   await assert.rejects(timeline.poll(async () => { throw new Error('network'); }, decode), /network/);
   await assert.rejects(timeline.poll(async () => ({events: [], next: 'a'}), decode), {code: 'liveCursorStalled'});
   assert.deepEqual(await timeline.poll(async cursor => {

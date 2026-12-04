@@ -4,7 +4,8 @@
     {"en": "CHANGELOG.md", "tr": "CHANGELOG.tr.md"},
     {"en": "CONTRIBUTING.md", "tr": "CONTRIBUTING.tr.md"},
     {"en": "ARCHITECTURE.md", "tr": "ARCHITECTURE.tr.md"},
-    {"en": "SECURITY.md", "tr": "SECURITY.tr.md"}
+    {"en": "SECURITY.md", "tr": "SECURITY.tr.md"},
+    {"en": "docs/audit/2026-12-04-code-audit.md", "tr": "docs/audit/2026-12-04-code-audit.tr.md"}
   ],
   "bilingual": [
     {"path": ".github/ISSUE_TEMPLATE/bug_report.md", "reason": "One GitHub bug report template presents English followed by Turkish."},

@@ -9,11 +9,16 @@ const marker = 'sqlite-owner';
 const removalMarker = 'sqlite-removing';
 const protocol = 'heartwood-profile-lock-v1\n';
 
+// lstat that returns undefined for a missing path.
+export function statIfPresent(path: string) {
+  return lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
 async function openLockDatabase(path: string): Promise<DatabaseSync> {
   for (const suffix of ['', '-journal', '-wal', '-shm']) {
-    const info = await lstat(path + suffix).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
+    const info = await statIfPresent(path + suffix);
     if (info && (!info.isFile() || info.nlink !== 1)) throw new HeartwoodError('profileUnsafePath');
   }
   const database = new DatabaseSync(path);

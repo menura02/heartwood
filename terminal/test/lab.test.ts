@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { verifyLabWorkspace } from '../lab/run.ts';
 
-const env: NodeJS.ProcessEnv = {...process.env, HEARTWOOD_SYNAPSE_PYTHON: '', HEARTWOOD_LAB_ADMIN_TOKEN: ''};
+const env: NodeJS.ProcessEnv = {...process.env, HEARTWOOD_SYNAPSE_PYTHON: ''};
 delete env.HEARTWOOD_LANG;
 
 function runLab(script: string, args: string[] = []) {
@@ -24,11 +24,10 @@ test('the lab localizes a startup error before it launches Synapse', () => {
   assert.match(runLab('run.ts', ['--lang', 'tr']), /Python yolunu belirt\./);
 });
 
-test('the token helper localizes errors without printing a stack trace or the supplied value', () => {
-  assert.equal(runLab('registration-token.ts', ['--lang', 'tr']).trim(), 'HEARTWOOD_LAB_ADMIN_TOKEN gerekli.');
-  const invalid = runLab('registration-token.ts', ['--lang', 'sensitive-value']);
+test('the lab reports an invalid language without a stack trace or the supplied value', () => {
+  const invalid = runLab('run.ts', ['--lang', 'sensitive-value']);
   assert.match(invalid, /^Invalid language selection\./);
-  assert.doesNotMatch(invalid, /sensitive-value|registration-token\.ts/);
+  assert.doesNotMatch(invalid, /sensitive-value|run\.ts/);
 });
 
 test('lab workspace verification rejects outside paths and mismatched ownership markers', async t => {

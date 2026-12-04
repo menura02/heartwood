@@ -13,7 +13,9 @@ test('device code accepts only plain hex or the displayed ASCII groups', () => {
     assert.throws(() => normalizeDeviceCode(invalid), {code: 'invalidDeviceCode'});
   }
 });
-import { assertRoom, assertTargets, assertTrusted, deviceCode, localUser, matrixOrigin, safeText } from '../src/policy.ts';
+import {
+  assertRoom, assertTargets, assertTrusted, deviceCode, localUser, matrixOrigin, safeText, trustedSender,
+} from '../src/policy.ts';
 
 const alice = { user: '@alice:localhost', device: 'A', ed: 'a', curve: 'x' };
 const bob = { user: '@bob:localhost', device: 'B', ed: 'b', curve: 'y' };
@@ -55,4 +57,17 @@ test('room keys can only target the exact pinned device and key', () => {
   assert.doesNotThrow(() => assertTargets({ messages: { [bob.user]: { B: message('y') } } }, [alice, bob]));
   assert.throws(() => assertTargets({ messages: { [bob.user]: { B: message('changed') } } }, [alice, bob]));
   assert.throws(() => assertTargets({ messages: { [bob.user]: { EXTRA: message('y') } } }, [alice, bob]));
+});
+
+test('a decrypted message is trusted only from the pinned device with directly shared keys', () => {
+  const clear = {sender: bob.user, senderDevice: bob.device, senderCurve25519Key: bob.curve,
+    senderClaimedEd25519Key: bob.ed, forwardingCurve25519KeyChain: [] as string[]};
+  assert.equal(trustedSender(clear, bob), true);
+  assert.equal(trustedSender({...clear, senderDevice: null}, bob), true);
+  for (const untrusted of [
+    {...clear, sender: alice.user}, {...clear, sender: null}, {...clear, senderDevice: 'OTHER'},
+    {...clear, senderCurve25519Key: alice.curve}, {...clear, senderClaimedEd25519Key: alice.ed},
+    {...clear, senderClaimedEd25519Key: null}, {...clear, forwardingCurve25519KeyChain: ['relay']},
+  ]) assert.equal(trustedSender(untrusted, bob), false);
+  assert.equal(trustedSender(clear, undefined), false);
 });
